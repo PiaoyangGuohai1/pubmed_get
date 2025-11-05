@@ -1,12 +1,13 @@
 Author: Long Xinyang
 Date: 2023-07-10
 
-近期准备完成一些优化：
-1. 补充2024年的影响因子
-2. 补充JCR和中科院分区信息
-3. 下载文献时添加序号编号，方便寻找需要手动下载的文献
-4. 接入gpt api完成摘要翻译
-5. 接入gpt api根据摘要信息完成所有论文的基础介绍
+近期更新：
+1. 补充至2025年的影响因子（若提供 `data/impact_factor_2025.csv` 将自动合并）。
+2. 丰富期刊信息，新增JCR学科、分区及中科院分区对照。
+3. Excel结果及PDF文件名新增序号，快速定位需要手动下载的文献。
+4. 支持接入兼容OpenAI的AI接口完成标题和摘要翻译。
+5. 支持通过AI接口对全部论文摘要生成中文总结。
+6. 新增 PyInstaller 打包脚本，一键生成可分发的 Windows 可执行程序。
 
 
 # 功能
@@ -41,6 +42,8 @@ pip install -r requirement.txt
 
 ```shell
 usage: main.py [-h] [-u URL] [-t] [--appid APPID] [--appkey APPKEY] [--apispeed APISPEED] [-o OUTPUT] [-d DOWNLOAD]
+               [--ai-api-key AI_API_KEY] [--ai-base-url AI_BASE_URL] [--ai-model AI_MODEL]
+               [--ai-temperature AI_TEMPERATURE] [--summarize] [--summary-max-words SUMMARY_MAX_WORDS]
 
 Process some integers.
 
@@ -55,6 +58,16 @@ options:
                         which floder you want to save the result.
   -d DOWNLOAD, --download DOWNLOAD
                         which file you want to download.
+  --ai-api-key AI_API_KEY
+                        API key for AI translation/summarization services.
+  --ai-base-url AI_BASE_URL
+                        Custom base URL for AI services (compatible with OpenAI API).
+  --ai-model AI_MODEL    Model name for AI services (e.g., gpt-4o-mini).
+  --ai-temperature AI_TEMPERATURE
+                        Temperature for AI responses.
+  --summarize            Use AI to summarize abstracts into concise Chinese overviews.
+  --summary-max-words SUMMARY_MAX_WORDS
+                        Maximum words for AI generated summaries.
 ```
 
 ## 简单运行
@@ -67,16 +80,33 @@ python main.py -u $url -o 项目名
 
 ## API提供翻译标题和摘要
 
-使用的是百度翻译api（文献量大时，会花费较多，此处默认设置只对Q1期刊翻译，大概300篇文献需要花费20元）
+可选两种方式：
 
-推荐使用excel-审阅-翻译，不要钱。
+1. **百度翻译**：保持兼容，需要 `--appid` 与 `--appkey`，默认只翻译 JCR Q1 期刊。
+2. **AI接口**：提供 `--ai-api-key` 与 `--ai-model`（默认兼容 OpenAI 接口，亦可自定义 `--ai-base-url`）。设置 `--translate` 即可翻译全部文献标题和摘要。
 
 ```shell
 cd ./script
 url="https://pubmed.ncbi.nlm.nih.gov/?term=gut-kidney+axis+AND+PA&filter=years.2021-2023&format=abstract&size=20"
-# api高级开发者可设置apispeed为10
-python main.py -u $url -o kidney -t --appid 你的id --appkey 你的key --apispeed 1 
+# 使用AI接口翻译（apispeed 控制调用间隔）
+python main.py -u $url -o kidney -t --ai-api-key $OPENAI_API_KEY --ai-model gpt-4o-mini --apispeed 1.5
 ```
+
+如仍希望使用百度翻译，可保持原参数：
+
+```shell
+python main.py -u $url -o kidney -t --appid 你的id --appkey 你的key --apispeed 1
+```
+
+## AI生成摘要总结
+
+开启 `--summarize`，即可针对每条摘要生成不超过指定词数的中文总结。可配合翻译功能一起使用。
+
+```shell
+python main.py -u $url -o kidney -t --summarize --ai-api-key $OPENAI_API_KEY --ai-model gpt-4o-mini --apispeed 1
+```
+
+输出的 Excel 中包含 `AI Summary` 列，以及 `Record Number` 和 `Manual Download Index`，方便追踪仍需手动处理的文献。
 
 ## 下载PMC文献
 
@@ -86,6 +116,28 @@ python main.py -u $url -o kidney -t --appid 你的id --appkey 你的key --apispe
 cd ./script
 python main.py -d "../output/kidney/PubMed_gutkidneyaxisformatabstractsize.xlsx"
 ```
+
+## Windows 即开即用打包
+
+项目提供了基于 PyInstaller 的打包脚本，可生成免安装、开箱即用的 `PubMedGet.exe`。
+
+1. 在 Windows 上安装 Python 3.10+ 并克隆本仓库。
+2. 打开 **PowerShell**，切换到仓库根目录并执行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+   ```
+
+   如需跳过依赖安装，可追加 `-SkipDependencyInstall` 参数。
+
+3. 构建完成后，`dist\PubMedGet\PubMedGet.exe` 即为可执行文件，旁边的 `data` 目录用于读写期刊信息数据。
+4. 在该目录下运行：
+
+   ```powershell
+   ./PubMedGet.exe -h
+   ```
+
+   即可查看命令行参数并按常规流程抓取、翻译与下载文献。
 
 # 结果预览
 

@@ -1,29 +1,53 @@
-import os
+import csv
 
-# 检测是否存在J_Medline文件
+import requests
+
+try:  # pragma: no cover - keep compatibility for PyInstaller bundle
+    from .resource_utils import ensure_runtime_data_dir
+except ImportError:  # pragma: no cover
+    from resource_utils import ensure_runtime_data_dir
+
+
 def J_Med_download():
-    path = "../data/J_Medline.csv"
-    if not os.path.exists(path):
-        os.system("wget https://ftp.ncbi.nih.gov/pubmed/J_Medline.txt")
+    data_dir = ensure_runtime_data_dir()
+    path = data_dir / "J_Medline.csv"
+    if path.exists():
+        print("J_Medline文件已经准备好。")
+        return
 
-        # 打开txt文件
-        with open(path, "r") as file:
-            lines = file.readlines()
+    txt_path = data_dir / "J_Medline.txt"
+    if not txt_path.exists():
+        print("正在下载J_Medline.txt，请稍候……")
+        response = requests.get(
+            "https://ftp.ncbi.nih.gov/pubmed/J_Medline.txt", timeout=300
+        )
+        response.raise_for_status()
+        txt_path.write_bytes(response.content)
 
-        # 创建csv文件并写入表头
-        with open(path, "w", newline="") as csvfile:
-            writer = csv.writer(csvfile)
-            writer.writerow(["JrId", "JournalTitle", "MedAbbr", "ISSN (Print)", "ISSN (Online)", "IsoAbbr", "NlmId"])
+    with open(txt_path, "r", encoding="utf-8") as file:
+        lines = [line.strip() for line in file.readlines() if line.strip()]
 
-            # 解析每个记录并写入数据
-            for i in range(1, len(lines)+1, 8):
-                jr_id = lines[i].split(":")[1].strip()
-                journal_title = lines[i+1].split(":")[1].strip()
-                med_abbr = lines[i+2].split(":")[1].strip()
-                issn_print = lines[i+3].split(":")[1].strip()
-                issn_online = lines[i+4].split(":")[1].strip()
-                iso_abbr = lines[i+5].split(":")[1].strip()
-                nlm_id = lines[i+6].split(":")[1].strip()
+    with open(path, "w", newline="", encoding="utf-8") as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerow(["JrId", "JournalTitle", "MedAbbr", "ISSN (Print)", "ISSN (Online)", "IsoAbbr", "NlmId"])
 
-                writer.writerow([jr_id, journal_title, med_abbr, issn_print, issn_online, iso_abbr, nlm_id])
+        record = {}
+        for line in lines:
+            if not line:
+                continue
+            key, _, value = line.partition(": ")
+            record[key] = value
+            if key == "NlmId":
+                writer.writerow([
+                    record.get("JrId", ""),
+                    record.get("JournalTitle", ""),
+                    record.get("MedAbbr", ""),
+                    record.get("ISSN (Print)", ""),
+                    record.get("ISSN (Online)", ""),
+                    record.get("IsoAbbr", ""),
+                    record.get("NlmId", ""),
+                ])
+                record = {}
+
     print("J_Medline文件已经准备好。")
+

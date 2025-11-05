@@ -1,8 +1,6 @@
-argparse
 pandas
-datetime
 requests
-bs4
+beautifulsoup4
 urllib3
 eventlet
 scihub-cn
