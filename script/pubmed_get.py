@@ -1,10 +1,10 @@
 # import csv # 用于读写csv文件
-import requests # 用于发送网络请求
-from bs4 import BeautifulSoup # 用于解析HTML文档，提取其中的信息
-import re # 用于使用正则表达式匹配和处理字符串
-import calendar # 用于处理日期相关的操作
-from urllib3.exceptions import InsecureRequestWarning # 用于处理网络请求时的安全警告
-# import json
+import os
+import requests  # 用于发送网络请求
+from bs4 import BeautifulSoup  # 用于解析HTML文档，提取其中的信息
+import re  # 用于使用正则表达式匹配和处理字符串
+import calendar  # 用于处理日期相关的操作
+from urllib3.exceptions import InsecureRequestWarning  # 用于处理网络请求时的安全警告
 import pandas as pd
 
 requests.packages.urllib3.disable_warnings(category=InsecureRequestWarning) # 关闭因使用了不安全的http请求而产生的警告
@@ -28,6 +28,7 @@ def convert_date(date_string):
 def extract_articles(url, page_start=1):
     data = []
     page = page_start
+    record_no = 1
     while True:
         response = requests.get(url, params={"page": page}, verify=False)
         content = response.content
@@ -36,7 +37,7 @@ def extract_articles(url, page_start=1):
         abstracts = soup.find_all("div", {"class": "abstract"})
         if len(articles) == 0:
             break
-        for count, (article, abstract) in  enumerate(zip(articles, abstracts), 1):
+        for article, abstract in zip(articles, abstracts):
             title = article.find("h1", {"class": "heading-title"}).text.strip()
             journal_abbreviation = article.find("span", {"class": "citation-journal"}).text.strip()
             if journal_abbreviation.endswith('.'):
@@ -62,10 +63,34 @@ def extract_articles(url, page_start=1):
             abstr = abstract.text.strip()
             abstr = re.sub(r"\n\s+", "\n", abstr)
             # print("抓取完第",count,"篇文献:", title)
-            data.append([title, journal_abbreviation, publication_date, pmid, pubmed_web, doi, pmc, abstr])
+            data.append([
+                record_no,
+                title,
+                journal_abbreviation,
+                publication_date,
+                pmid,
+                pubmed_web,
+                doi,
+                pmc,
+                abstr,
+            ])
+            record_no += 1
         print(f'PubMed: Completed page {page}')
         page += 1
-    df = pd.DataFrame(data, columns=["Title", "Journal Abbreviation", "Publication Date", "PMID", "Pubmed Web","DOI", "PMC","Abstract"])
+    df = pd.DataFrame(
+        data,
+        columns=[
+            "Record Number",
+            "Title",
+            "Journal Abbreviation",
+            "Publication Date",
+            "PMID",
+            "Pubmed Web",
+            "DOI",
+            "PMC",
+            "Abstract",
+        ],
+    )
     return df
 
 # 期刊信息匹配
@@ -80,20 +105,51 @@ def merge_dataframes(df):
     df.drop(columns=['MedAbbr'], inplace=True)
 
     # 读取文件
-    df_jcr = pd.read_csv('../data/2022-2023IF.csv', usecols=['journal_name', 'category',"if_2023", 'if_2022'])
+    df_jcr = pd.read_csv('../data/2022-2023IF.csv', usecols=['journal_name', 'category', 'if_2023', 'if_2022'])
     regex_pattern = r"\((Q[1-4])\)$"
 
     # 提取括号中的内容，如果匹配成功则提取，否则填充为"NaN"
-    df_jcr['category'] = df_jcr['category'].str.extract(regex_pattern).fillna("NaN")
+    df_jcr['JCR Quartile'] = df_jcr['category'].str.extract(regex_pattern).fillna("NaN")
+    df_jcr['JCR Category'] = df_jcr['category'].str.replace(regex_pattern, '', regex=True).str.strip()
+    df_jcr.rename(columns={'if_2023': 'Impact Factor 2023', 'if_2022': 'Impact Factor 2022'}, inplace=True)
+
+    # 处理可选的2025年影响因子文件
+    optional_if_path = '../data/impact_factor_2025.csv'
+    if os.path.exists(optional_if_path):
+        df_if_2025 = pd.read_csv(optional_if_path)
+        if 'journal_name' in df_if_2025.columns and 'if_2025' in df_if_2025.columns:
+            df_if_2025 = df_if_2025[['journal_name', 'if_2025']].copy()
+            df_if_2025.rename(columns={'if_2025': 'Impact Factor 2025'}, inplace=True)
+            df_jcr = df_jcr.merge(df_if_2025, on='journal_name', how='left')
+    if 'Impact Factor 2025' not in df_jcr.columns:
+        df_jcr['Impact Factor 2025'] = pd.NA
+
+    # 合并中科院分区信息
+    cas_partition_path = '../data/cas_partitions.csv'
+    if os.path.exists(cas_partition_path):
+        df_cas = pd.read_csv(cas_partition_path)
+        expected_cols = {'journal_name', 'cas_partition'}
+        if expected_cols.issubset(df_cas.columns):
+            df_cas = df_cas[['journal_name', 'cas_partition']].copy()
+            df_cas.rename(columns={'cas_partition': 'CAS Partition'}, inplace=True)
+            df_jcr = df_jcr.merge(df_cas, on='journal_name', how='left')
+    if 'CAS Partition' not in df_jcr.columns:
+        df_jcr['CAS Partition'] = pd.NA
 
     # 将要匹配的列转换为小写并且删除逗号和点，删除单词 "The"，并且将 "and" 替换为 "&"
-    df['JournalTitle_lower'] = df['JournalTitle'].str.lower().str.replace('[.,]', '', regex=True).str.replace(' the ', ' ').str.replace(' and ', ' & ')
-    df_jcr['journal_name_lower'] = df_jcr['journal_name'].str.lower().str.replace('[.,]', '', regex=True).str.replace(' the ', ' ').str.replace(' and ', ' & ')
+    def _prepare_name(series):
+        return series.str.lower().str.replace('[.,]', '', regex=True).str.replace(' the ', ' ').str.replace(' and ', ' & ').str.strip()
+
+    df['JournalTitle_lower'] = _prepare_name(df['JournalTitle'].fillna(''))
+    df_jcr['journal_name_lower'] = _prepare_name(df_jcr['journal_name'])
 
     # 合并DataFrame，根据JournalTitle_lower和Journal Name_lower进行连接
     df = df.merge(df_jcr, left_on='JournalTitle_lower', right_on='journal_name_lower', how='left')
 
     # 删除多余的列
-    df.drop(columns=['JournalTitle_lower', 'journal_name_lower', 'journal_name'], inplace=True)
+    df.drop(columns=['JournalTitle_lower', 'journal_name_lower', 'journal_name', 'category'], inplace=True)
+
+    if 'Needs Manual Download' not in df.columns:
+        df['Needs Manual Download'] = df['PMC'].isna() | (df['PMC'].astype(str).str.strip() == '')
 
     return df
