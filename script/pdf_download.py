@@ -46,28 +46,42 @@ def pmc_down(parameter):
     except:
         print("%s.pdf"%parameter,"从目标站获取pdf数据失败")
 
-def pmc_save(html,PMCID,name, out_dir):
+def pmc_save(html, pmcid, name, out_dir, record_number=None):
     # pdf = html.decode("utf-8")  # 使用Unicode8对二进制网页进行解码，直接写入文件就不需要解码了
     try:
         name=re.sub(r'[< > / \\ | : " * ?]',' ',name)
         #需要注意的是文件命名中不能含有以上特殊符号，只能去除掉
-        savepath=f"{out_dir}/{name}.pdf"
+        prefix = ""
+        if record_number is not None:
+            try:
+                record_number_int = int(float(record_number))
+                prefix = f"{record_number_int:03d}_"
+            except (ValueError, TypeError):
+                prefix = ""
+        savepath=f"{out_dir}/{prefix}{name}.pdf"
         file=open(savepath,'wb')
         print("open success")
         file.write(html)
         file.close()
         # print("%s.pdf"%name,"文件写入到output下成功")
-        print("pdf文件写入成功,文件ID为 %s"%PMCID,f"保存路径为{out_dir}")
+        print("pdf文件写入成功,文件ID为 %s"%pmcid,f"保存路径为{out_dir}")
     except:
-        print("pdf文件写入失败,文件ID为 %s"%PMCID,"文件写入失败,检查路径")
+        print("pdf文件写入失败,文件ID为 %s"%pmcid,"文件写入失败,检查路径")
 
 def pmc_get(df, out_dir):
     n = 0
-    for index, row in df[df['PMC'].notna()].iterrows():
+    df['PMC'] = df['PMC'].fillna('')
+    valid_rows = df[df['PMC'].astype(str).str.strip() != '']
+    for index, row in valid_rows.iterrows():
         n += 1
         html = pmc_down(row["PMC"])
-        pmc_save(html, row["PMC"], row["Title"], out_dir)
-    
+        if not html or isinstance(html, int):
+            print(f"{row['PMC']} 下载失败，文件将标记为需要手动下载。")
+            df.loc[index, 'Needs Manual Download'] = True
+            continue
+        record_number = row.get("Record Number")
+        pmc_save(html, row["PMC"], row["Title"], out_dir, record_number=record_number)
+
     print(f"PMC文献库下载完成{n}篇文献！\n")
     
 # def scihub_get(df, out_dir):
